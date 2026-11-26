@@ -37,7 +37,14 @@ jobs:
           if (typeof cp.PropsSI === 'function') t=cp.PropsSI('T','P',101325,'Q',0,'Water');
           else { const s=cp.factory('HEOS','Water'); s.update(cp.input_pairs.PQ_INPUTS,101325,0); t=s.T(); }
           if (!Number.isFinite(t) || Math.abs(t-373.124)>0.2) throw new Error('Error de autocomprobación del motor');
-          console.log('Motor verificado: temperatura de saturación del agua:',t);
+          const sat=(fluid,p,q)=>{if(typeof cp.PropsSI==='function') return cp.PropsSI('T','P',p,'Q',q,fluid); const s=cp.factory('HEOS',fluid); try{s.update(cp.input_pairs.PQ_INPUTS,p,q);return s.T()}finally{s.delete?.()}};
+          for(const [fluid,p] of [['R32',900000],['R410A',900000],['R407C',600000],['R507A',2010000]]){
+            for(const q of [0,1]) {const x=sat(fluid,p,q);if(!Number.isFinite(x)||x<150||x>400)throw Error('Fallo '+fluid+' Q='+q);}
+          }
+          const r507=sat('R507A',2010000,0)-273.15;
+          if(Math.abs(r507-43.08)>0.7)throw Error('Referencia R507A fuera de tolerancia: '+r507);
+          if(sat('R407C',600000,1)<=sat('R407C',600000,0))throw Error('Curvas rocío/burbuja incorrectas');
+          console.log('Comprobaciones de saturación superadas:',t,r507);
           EOF
       - name: Compilar APK
         working-directory: frio-pt/android
