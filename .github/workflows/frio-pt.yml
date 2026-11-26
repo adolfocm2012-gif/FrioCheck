@@ -1,0 +1,50 @@
+name: Frio PT - APK independiente
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'frio-pt/**'
+      - '.github/workflows/frio-pt.yml'
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Preparar motor termodinámico local
+        run: |
+          set -euo pipefail
+          ASSETS=frio-pt/android/app/src/main/assets
+          mkdir -p "$ASSETS/engine"
+          cp frio-pt/index.html "$ASSETS/index.html"
+          for file in coolprop.js coolprop.wasm; do
+            curl --fail --location --retry 3 "https://cdn.jsdelivr.net/npm/coolprop-wasm@6.6.0/$file" -o "$ASSETS/engine/$file"
+          done
+          cp "$ASSETS/engine/coolprop.js" /tmp/frio-pt-engine.mjs
+          cp "$ASSETS/engine/coolprop.wasm" /tmp/coolprop.wasm
+          node --input-type=module <<'EOF'
+          import Module from '/tmp/frio-pt-engine.mjs';
+          const cp = await Module();
+          let t;
+          if (typeof cp.PropsSI === 'function') t=cp.PropsSI('T','P',101325,'Q',0,'Water');
+          else { const s=cp.factory('HEOS','Water'); s.update(cp.input_pairs.PQ_INPUTS,101325,0); t=s.T(); }
+          if (!Number.isFinite(t) || Math.abs(t-373.124)>0.2) throw new Error('Error de autocomprobación del motor');
+          console.log('Motor verificado: temperatura de saturación del agua:',t);
+          EOF
+      - name: Compilar APK
+        working-directory: frio-pt/android
+        run: gradle :app:assembleDebug --no-daemon
+      - name: Preparar archivo
+        run: cp frio-pt/android/app/build/outputs/apk/debug/app-debug.apk FrioPT.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrioPT-Android
+          path: FrioPT.apk
